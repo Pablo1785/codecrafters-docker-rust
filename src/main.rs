@@ -24,7 +24,7 @@ fn main() -> Result<()> {
         print!("{}", std_out);
     } else {
         let std_err = std::str::from_utf8(&output.stderr)?;
-        print!("{}", std_err);
+        eprint!("{}", std_err);
         std::process::exit(1);
     }
 
