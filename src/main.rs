@@ -2,9 +2,6 @@ use anyhow::{Context, Result, anyhow};
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
 fn main() -> Result<()> {
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
-    println!("Logs from your program will appear here!");
-
     let args: Vec<_> = std::env::args().collect();
     let Some(command) = &args.get(3) else {
         return Err(anyhow!("Too few arguments. 3rd argument should be the command to run. Got: {:?}", args));
