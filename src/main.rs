@@ -1,10 +1,13 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{anyhow, Context, Result};
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let Some(command) = &args.get(3) else {
-        return Err(anyhow!("Too few arguments. 3rd argument should be the command to run. Got: {:?}", args));
+        return Err(anyhow!(
+            "Too few arguments. 3rd argument should be the command to run. Got: {:?}",
+            args
+        ));
     };
     let Some(command_args) = args.get(4..) else {
         return Err(anyhow!("Too few arguments. 4th and more arguments should be the arguments to the command. Got: {:?}", args));
@@ -18,15 +21,13 @@ fn main() -> Result<()> {
                 command, command_args
             )
         })?;
-    
-    if output.status.success() {
-        let std_out = std::str::from_utf8(&output.stdout)?;
-        print!("{}", std_out);
-    } else {
-        let std_err = std::str::from_utf8(&output.stderr)?;
-        eprint!("{}", std_err);
+    let std_out = std::str::from_utf8(&output.stdout)?;
+    print!("{}", std_out);
+    let std_err = std::str::from_utf8(&output.stderr)?;
+    eprint!("{}", std_err);
+
+    if !output.status.success() {
         std::process::exit(1);
     }
-
     Ok(())
 }
