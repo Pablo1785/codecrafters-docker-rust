@@ -26,8 +26,8 @@ fn main() -> Result<()> {
     let std_err = std::str::from_utf8(&output.stderr)?;
     eprint!("{}", std_err);
 
-    if !output.status.success() {
-        std::process::exit(1);
+    if let Some(child_exit_code) = output.status.code() {
+        std::process::exit(child_exit_code);
     }
     Ok(())
 }
