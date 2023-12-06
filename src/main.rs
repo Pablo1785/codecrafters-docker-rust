@@ -59,9 +59,9 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
                 command, command_args
             )
         })?;
-    let std_out = std::str::from_utf8(&output.stdout)?;
+    let std_out = std::str::from_utf8(&output.stdout)?.trim();
     print!("{}", std_out);
-    let std_err = std::str::from_utf8(&output.stderr)?;
+    let std_err = std::str::from_utf8(&output.stderr)?.trim();
     eprint!("{}", std_err);
     Ok(output)
 }
