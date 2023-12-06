@@ -12,6 +12,22 @@ fn main() -> Result<()> {
     let Some(command_args) = args.get(4..) else {
         return Err(anyhow!("Too few arguments. 4th and more arguments should be the arguments to the command. Got: {:?}", args));
     };
+
+    let child_root_dir_path = "mydocker_root";
+    std::fs::create_dir(child_root_dir_path).with_context(|| "Creating root directory for mydocker")?;
+
+    // Create /dev/null
+    std::fs::create_dir(format!("{child_root_dir_path}/dev"))
+        .with_context(|| "Creating dev directory in the root directory of mydocker")?;
+    std::fs::File::create(format!("{child_root_dir_path}/dev/null"))
+        .with_context(|| "Creating null file in /dev/ of root directory of mydocker")?;
+
+    // TODO: Copy the executed binary
+
+    unsafe {
+        libc::chroot(child_root_dir_path.as_ptr().cast());
+    }
+
     let output = std::process::Command::new(command)
         .args(command_args)
         .output()
