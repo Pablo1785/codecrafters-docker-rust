@@ -16,7 +16,9 @@ fn main() -> Result<()> {
     };
 
     let child_root_dir_path = "mydocker_root";
-    cleanup(create_root(child_root_dir_path).with_context(|| "Initial root directory setup"), child_root_dir_path)?;
+    let Ok(_) = create_root(child_root_dir_path).with_context(|| "Initial root directory setup") else {
+        return cleanup(child_root_dir_path);
+    };
 
     // TODO: Copy the executed binary
 
@@ -24,13 +26,15 @@ fn main() -> Result<()> {
         libc::chroot(child_root_dir_path.as_ptr().cast());
     }
 
-    let output = cleanup(run_command_as_child(command, command_args), child_root_dir_path)?;
+    let Ok(output) = run_command_as_child(command, command_args) else {
+        return cleanup(child_root_dir_path);
+    };
 
     if let Some(child_exit_code) = output.status.code() {
         std::process::exit(child_exit_code);
     }
 
-    cleanup(Ok(()), child_root_dir_path)
+    cleanup(child_root_dir_path)
 }
 
 
@@ -62,15 +66,6 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
     Ok(output)
 }
 
-fn cleanup<T>(res: Result<T>, child_root_dir_path: &str) -> Result<T> {
-    if let Err(err) = res {
-        if let Err(_) = std::fs::remove_dir_all(child_root_dir_path) {
-            return Err(err).with_context(|| "Removing mydocker root");
-        } else {
-            return Err(err);
-        }
-    } else {
-        std::fs::remove_dir_all(child_root_dir_path).with_context(|| "Removing mydocker root")?;
-        res
-    }
+fn cleanup(child_root_dir_path: &str) -> Result<()> {
+    std::fs::remove_dir_all(child_root_dir_path).with_context(|| "Removing mydocker root")
 }
