@@ -98,7 +98,7 @@ extern "C" fn run(arg: *mut c_void) -> i32 {
     }
     std::env::set_current_dir(child_root_dir_path).unwrap();
     match run_command_as_child(command, command_args) {
-        Ok(_) => 69,
+        Ok(output) => output.status.code().unwrap_or(-1),
         Err(_) => -1,
     }
 }
