@@ -37,7 +37,7 @@ fn main() -> Result<()> {
         std::process::exit(child_exit_code);
     }
 
-    cleanup(child_root_dir_path)
+    Ok(())
 }
 
 fn create_root(child_root_dir_path: &str) -> Result<()> {
