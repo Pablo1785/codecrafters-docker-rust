@@ -75,7 +75,6 @@ struct ChildCommandArgs<'a> {
 
 #[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
-    println!("OK");
     let Some(ChildCommandArgs { command, command_args }) = (unsafe {
         let arg_struct: *mut ChildCommandArgs = arg.cast();
         arg_struct.as_ref()
@@ -89,6 +88,7 @@ extern "C" fn run(arg: *mut c_void) -> i32 {
 }
 
 fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::process::Output> {
+    println!("OK");
     let output = std::process::Command::new(command)
         .args(command_args)
         .output()
