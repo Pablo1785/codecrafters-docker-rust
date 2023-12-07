@@ -67,7 +67,7 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
             )
         })?;
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
-    if std_out.contains("such") {
+    if command == "ls" {
         println!("STDOUT: {}", std_out);
     }
     println!("{}", std_out);
