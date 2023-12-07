@@ -38,7 +38,7 @@ fn main() -> Result<()> {
             libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS | libc::SIGCHLD,
             arg_ptr,
         );
-        libc::waitpid(child_pid, child_exit_status_ptr, 0);
+        libc::waitpid(child_pid, child_exit_status_ptr, libc::WEXITED);
     }
 
     if let Some(&child_exit_code) = unsafe { child_exit_status_ptr.as_ref() } {
