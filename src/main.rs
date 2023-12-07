@@ -22,7 +22,8 @@ fn main() -> Result<()> {
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
-    let child_exit_status_ptr = std::ptr::null_mut();
+    let mut child_exit_status = 0;
+    let child_exit_status_ptr = &mut child_exit_status as *mut _; 
     unsafe {
         let child_stack_size = 1024 * 1024;
         let child_stack = libc::malloc(child_stack_size);
