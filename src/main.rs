@@ -30,10 +30,11 @@ fn main() -> Result<()> {
             let os_err = std::io::Error::last_os_error();
             return Err(anyhow!("Chroot error code: {chroot_success_code}. Last OS error: {os_err}"));
         }
-        let child_stack = libc::malloc(1024 * 1024);
+        let child_stack_size = 1024 * 1024;
+        let child_stack = libc::malloc(child_stack_size);
         let mut arg = ChildCommandArgs {command, command_args};
         let arg_ptr = &mut arg as *mut _ as *mut libc::c_void;
-        let child_pid = libc::clone(run, child_stack, libc::CLONE_NEWPID | libc::CLONE_IO, arg_ptr);
+        let child_pid = libc::clone(run, child_stack.add(child_stack_size), libc::CLONE_NEWPID | libc::CLONE_IO, arg_ptr);
         libc::waitpid(child_pid, child_exit_status_ptr, 0);
     }
 
