@@ -28,9 +28,6 @@ fn main() -> Result<()> {
 
     let output = run_command_as_child(command, command_args)?;
 
-    if command_args[0].as_str() == "ls" {
-        println!("OK");
-    }
     if let Some(child_exit_code) = output.status.code() {
         std::process::exit(child_exit_code);
     }
@@ -70,6 +67,10 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
                 command, command_args
             )
         })?;
+
+    if command_args[0].as_str() == "ls" {
+        println!("OK");
+    }
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
     println!("{}", std_out);
     let std_err = std::str::from_utf8(&output.stderr)?.trim();
