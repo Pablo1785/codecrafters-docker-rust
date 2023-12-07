@@ -40,6 +40,9 @@ fn main() -> Result<()> {
         );
         libc::waitpid(child_pid, child_exit_status_ptr, libc::WEXITED);
     }
+    if child_exit_status_ptr.is_null() {
+        println!("NULL exit status!");
+    }
 
     if let Some(&child_exit_code) = unsafe { child_exit_status_ptr.as_ref() } {
         std::process::exit(child_exit_code);
