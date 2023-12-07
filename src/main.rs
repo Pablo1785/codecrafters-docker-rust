@@ -18,7 +18,9 @@ fn main() -> Result<()> {
     let child_root_dir_path = "mydocker_root";
     create_root(child_root_dir_path).with_context(|| "Initial root directory setup")?;
 
-    println!("OK");
+    if command.as_str() == "ls" {
+        println!("OK");
+    }
 
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
@@ -69,9 +71,6 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
             )
         })?;
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
-    if command == "ls" {
-        println!("STDOUT: {}", std_out);
-    }
     println!("{}", std_out);
     let std_err = std::str::from_utf8(&output.stderr)?.trim();
     eprintln!("{}", std_err);
