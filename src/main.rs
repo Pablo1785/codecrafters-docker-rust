@@ -92,9 +92,7 @@ extern "C" fn run(arg: *mut c_void) -> i32 {
 
 fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::process::Output> {
     let p = PathBuf::from(command);
-    if !p.exists() {
-        println!("{command} does not exist as a path in subprocess");
-    }
+    println!("Command: {command}. Args: {command_args:#?}");
     let output = std::process::Command::new(command)
         .args(command_args)
         .output()
