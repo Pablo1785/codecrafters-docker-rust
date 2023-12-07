@@ -78,6 +78,7 @@ struct ChildCommandArgs<'a> {
 
 #[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
+    println!("Child pid: {}", unsafe{libc::getpid()});
     let Some(&ChildCommandArgs {
         command,
         command_args,
