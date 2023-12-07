@@ -82,6 +82,7 @@ extern "C" fn run(arg: *mut c_void) -> i32 {
         let os_err = std::io::Error::last_os_error();
         return -1;
     }
+    std::env::set_current_dir(child_root_dir_path).unwrap();
     let entries: Vec<_> = std::fs::read_dir(".").unwrap().collect();
     println!("Current dir contents: {entries:#?}");
     match run_command_as_child(command, command_args) {
