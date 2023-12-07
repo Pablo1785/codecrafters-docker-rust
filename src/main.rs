@@ -90,10 +90,11 @@ extern "C" fn run(arg: *mut c_void) -> i32 {
     else {
         return -1;
     };
+    let chroot_path = CString::new(child_root_dir_path).unwrap();
     let chroot_success_code =
-        unsafe { libc::chroot(CString::new(child_root_dir_path).unwrap().as_ptr()) };
+        unsafe { libc::chroot(chroot_path.as_ptr()) };
     if chroot_success_code != 0 {
-        let os_err = std::io::Error::last_os_error();
+        let _os_err = std::io::Error::last_os_error();
         return -1;
     }
     std::env::set_current_dir(child_root_dir_path).unwrap();
