@@ -1,5 +1,7 @@
 
 
+use std::path::PathBuf;
+
 use anyhow::{anyhow, Context, Result};
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
@@ -16,19 +18,16 @@ fn main() -> Result<()> {
     };
 
     let child_root_dir_path = "mydocker_root";
-    let Ok(_) = create_root(child_root_dir_path).with_context(|| "Initial root directory setup") else {
-        return cleanup(child_root_dir_path);
-    };
+    create_root(child_root_dir_path).with_context(|| "Initial root directory setup")?;
 
     // TODO: Copy the executed binary
+    copy_binary(child_root_dir_path, &command)?;
 
     unsafe {
         libc::chroot(child_root_dir_path.as_ptr().cast());
     }
 
-    let Ok(output) = run_command_as_child(command, command_args) else {
-        return cleanup(child_root_dir_path);
-    };
+    let output = run_command_as_child(command, command_args)?;
 
     if let Some(child_exit_code) = output.status.code() {
         std::process::exit(child_exit_code);
@@ -60,12 +59,25 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
             )
         })?;
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
-    print!("{}", std_out);
+    println!("{}", std_out);
     let std_err = std::str::from_utf8(&output.stderr)?.trim();
-    eprint!("{}", std_err);
+    eprintln!("{}", std_err);
     Ok(output)
 }
 
 fn cleanup(child_root_dir_path: &str) -> Result<()> {
     std::fs::remove_dir_all(child_root_dir_path).with_context(|| "Removing mydocker root")
+}
+
+fn copy_binary(child_root_dir_path: &str, command: &str) -> Result<()> {
+    let bin_target = format!("{child_root_dir_path}/{}", command.strip_prefix("/").ok_or(anyhow!("Binary must start with a '/'"))?);
+    let p = PathBuf::from(&bin_target);
+    std::fs::create_dir_all(p.parent().ok_or_else(|| anyhow!("No parent dir for target: {bin_target}"))?)?;
+    match std::fs::copy(command, p).with_context(|| format!("Copying binary to mydocker root. Target: {bin_target}")) {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            cleanup(child_root_dir_path)?;
+            return Err(err);
+        }
+    }
 }
