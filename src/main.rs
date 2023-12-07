@@ -1,6 +1,4 @@
-
-
-use std::{path::PathBuf, io::Write};
+use std::path::PathBuf;
 
 use anyhow::{anyhow, Context, Result};
 
@@ -36,11 +34,11 @@ fn main() -> Result<()> {
     cleanup(child_root_dir_path)
 }
 
-
 fn create_root(child_root_dir_path: &str) -> Result<()> {
     let p = std::path::PathBuf::from(child_root_dir_path);
     if !p.exists() {
-        std::fs::create_dir(child_root_dir_path).with_context(|| "Creating root directory for mydocker")?;
+        std::fs::create_dir(child_root_dir_path)
+            .with_context(|| "Creating root directory for mydocker")?;
     }
     let dev = p.join("dev");
 
@@ -80,10 +78,20 @@ fn cleanup(child_root_dir_path: &str) -> Result<()> {
 }
 
 fn copy_binary(child_root_dir_path: &str, command: &str) -> Result<()> {
-    let bin_target = format!("{child_root_dir_path}/{}", command.strip_prefix("/").ok_or(anyhow!("Binary must start with a '/'"))?);
+    let bin_target = format!(
+        "{child_root_dir_path}/{}",
+        command
+            .strip_prefix("/")
+            .ok_or(anyhow!("Binary must start with a '/'"))?
+    );
     let p = PathBuf::from(&bin_target);
-    std::fs::create_dir_all(p.parent().ok_or_else(|| anyhow!("No parent dir for target: {bin_target}"))?)?;
-    match std::fs::copy(command, p).with_context(|| format!("Copying binary to mydocker root. Target: {bin_target}")) {
+    std::fs::create_dir_all(
+        p.parent()
+            .ok_or_else(|| anyhow!("No parent dir for target: {bin_target}"))?,
+    )?;
+    match std::fs::copy(command, p)
+        .with_context(|| format!("Copying binary to mydocker root. Target: {bin_target}"))
+    {
         Ok(_) => Ok(()),
         Err(err) => {
             cleanup(child_root_dir_path)?;
