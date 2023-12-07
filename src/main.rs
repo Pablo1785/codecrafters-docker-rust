@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, ffi::CString};
 
 use anyhow::{anyhow, Context, Result};
 
@@ -22,8 +22,9 @@ fn main() -> Result<()> {
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
+
     unsafe {
-        libc::chroot(child_root_dir_path.as_ptr().cast());
+        libc::chroot(CString::new(child_root_dir_path)?.as_ptr());
     }
 
     let output = run_command_as_child(command, command_args)?;
@@ -69,10 +70,6 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
         })?;
 
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
-
-    if command_args[0].as_str() == "ls" {
-        println!("OK. Raw output: {:#?}. Command: {:#?}. Command args: {:#?}", output, command, command_args);
-    }
     println!("{}", std_out);
     let std_err = std::str::from_utf8(&output.stderr)?.trim();
     eprintln!("{}", std_err);
