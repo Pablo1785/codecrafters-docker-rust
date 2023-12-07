@@ -75,6 +75,8 @@ struct ChildCommandArgs<'a> {
 
 #[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
+    let entries: Vec<_> = std::fs::read_dir(".").unwrap().collect();
+    println!("Current dir contents: {entries:#?}");
     let Some(ChildCommandArgs { command, command_args }) = (unsafe {
         let arg_struct: *mut ChildCommandArgs = arg.cast();
         arg_struct.as_ref()
