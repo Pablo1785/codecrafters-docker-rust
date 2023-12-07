@@ -30,7 +30,7 @@ fn main() -> Result<()> {
             let os_err = std::io::Error::last_os_error();
             return Err(anyhow!("Chroot error code: {chroot_success_code}. Last OS error: {os_err}"));
         }
-        let child_stack = libc::malloc(1024);
+        let child_stack = libc::malloc(1024 * 1024);
         let mut arg = ChildCommandArgs {command, command_args};
         let arg_ptr = &mut arg as *mut _ as *mut libc::c_void;
         let child_pid = libc::clone(run, child_stack, libc::CLONE_NEWPID | libc::CLONE_IO, arg_ptr);
@@ -72,6 +72,7 @@ struct ChildCommandArgs<'a> {
     command_args: &'a [String]
 }
 
+#[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
     println!("OK");
     let Some(ChildCommandArgs { command, command_args }) = (unsafe {
