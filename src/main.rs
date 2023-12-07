@@ -95,13 +95,9 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
     println!("Command: {command}. Args: {command_args:#?}");
     let output = std::process::Command::new(command)
         .args(command_args)
-        .output()
-        .with_context(|| {
-            format!(
-                "Tried to run '{}' with arguments {:?}",
-                command, command_args
-            )
-        })?;
+        .output();
+    println!("Output: {output:#?}");
+    let output = output.unwrap();
 
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
     println!("{}", std_out);
