@@ -37,6 +37,8 @@ fn main() -> Result<()> {
         libc::waitpid(child_pid, child_exit_status_ptr, 0);
     }
 
+    println!("OK");
+
     if let Some(&child_exit_code) = unsafe { child_exit_status_ptr.as_ref() } {
         std::process::exit(child_exit_code);
     }
