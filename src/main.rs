@@ -1,6 +1,7 @@
 use std::{path::PathBuf, ffi::CString};
 
 use anyhow::{anyhow, Context, Result};
+use libc::c_void;
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
 fn main() -> Result<()> {
@@ -22,14 +23,21 @@ fn main() -> Result<()> {
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
-
+    let child_exit_status_ptr = std::ptr::null_mut();
     unsafe {
-        libc::chroot(CString::new(child_root_dir_path)?.as_ptr());
+        let chroot_success_code = libc::chroot(CString::new(child_root_dir_path)?.as_ptr());
+        if chroot_success_code != 0 {
+            let os_err = std::io::Error::last_os_error();
+            return Err(anyhow!("Chroot error code: {chroot_success_code}. Last OS error: {os_err}"));
+        }
+        let child_stack = libc::malloc(1024);
+        let mut arg = ChildCommandArgs {command, command_args};
+        let arg_ptr = &mut arg as *mut _ as *mut libc::c_void;
+        let child_pid = libc::clone(run, child_stack, libc::CLONE_NEWPID | libc::CLONE_IO, arg_ptr);
+        libc::waitpid(child_pid, child_exit_status_ptr, 0);
     }
 
-    let output = run_command_as_child(command, command_args)?;
-
-    if let Some(child_exit_code) = output.status.code() {
+    if let Some(&child_exit_code) = unsafe { child_exit_status_ptr.as_ref() } {
         std::process::exit(child_exit_code);
     }
 
@@ -56,6 +64,26 @@ fn create_root(child_root_dir_path: &str) -> Result<()> {
             .with_context(|| "Creating null file in /dev/ of root directory of mydocker")?;
     }
     Ok(())
+}
+
+#[repr(C)]
+struct ChildCommandArgs<'a> {
+    command: &'a str,
+    command_args: &'a [String]
+}
+
+#[no_mangle]
+extern "C" fn run(arg: *mut c_void) -> i32 {
+    let Some(ChildCommandArgs { command, command_args }) = (unsafe {
+        let arg_struct: *mut ChildCommandArgs = arg.cast();
+        arg_struct.as_ref()
+    }) else {
+        return -1
+    };
+    match run_command_as_child(command, command_args) {
+        Ok(output) => output.status.code().unwrap_or(-1),
+        Err(_) => -1,
+    }
 }
 
 fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::process::Output> {
