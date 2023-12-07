@@ -22,13 +22,13 @@ fn main() -> Result<()> {
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
-    if command_args[0].as_str() == "ls" {
-        println!("OK");
-    }
     unsafe {
         libc::chroot(child_root_dir_path.as_ptr().cast());
     }
 
+    if command_args[0].as_str() == "ls" {
+        println!("OK");
+    }
     let output = run_command_as_child(command, command_args)?;
 
     if let Some(child_exit_code) = output.status.code() {
