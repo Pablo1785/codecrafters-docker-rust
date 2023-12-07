@@ -83,7 +83,10 @@ extern "C" fn run(arg: *mut c_void) -> i32 {
     };
     match run_command_as_child(command, command_args) {
         Ok(output) => output.status.code().unwrap_or(-1),
-        Err(_) => -1,
+        Err(err) => {
+            println!("{err}");
+            -1
+        },
     }
 }
 
@@ -98,7 +101,6 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
             )
         })?;
 
-    println!("OK");
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
     println!("{}", std_out);
     let std_err = std::str::from_utf8(&output.stderr)?.trim();
