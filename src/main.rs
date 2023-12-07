@@ -44,7 +44,7 @@ fn main() -> Result<()> {
     if child_exit_status_ptr.is_null() {
         println!("NULL exit status!");
     }
-    std::process::exit(child_exit_status)
+    std::process::exit(libc::WEXITSTATUS(child_exit_status))
 }
 
 fn create_root(child_root_dir_path: &str) -> Result<()> {
