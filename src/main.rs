@@ -18,6 +18,8 @@ fn main() -> Result<()> {
     let child_root_dir_path = "mydocker_root";
     create_root(child_root_dir_path).with_context(|| "Initial root directory setup")?;
 
+    println!("OK");
+
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
