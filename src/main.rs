@@ -26,11 +26,11 @@ fn main() -> Result<()> {
         libc::chroot(child_root_dir_path.as_ptr().cast());
     }
 
+    let output = run_command_as_child(command, command_args)?;
+
     if command_args[0].as_str() == "ls" {
         println!("OK");
     }
-    let output = run_command_as_child(command, command_args)?;
-
     if let Some(child_exit_code) = output.status.code() {
         std::process::exit(child_exit_code);
     }
