@@ -35,7 +35,7 @@ fn main() -> Result<()> {
         let child_pid = libc::clone(
             run,
             child_stack.add(child_stack_size),
-            libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS,
+            libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS | libc::SIGCHLD,
             arg_ptr,
         );
         libc::waitpid(child_pid, child_exit_status_ptr, 0);
