@@ -88,7 +88,6 @@ extern "C" fn run(arg: *mut c_void) -> i32 {
 }
 
 fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::process::Output> {
-    println!("OK");
     let output = std::process::Command::new(command)
         .args(command_args)
         .output()
@@ -99,6 +98,7 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
             )
         })?;
 
+    println!("OK");
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
     println!("{}", std_out);
     let std_err = std::str::from_utf8(&output.stderr)?.trim();
