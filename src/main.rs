@@ -15,12 +15,12 @@ fn main() -> Result<()> {
         return Err(anyhow!("Too few arguments. 4th and more arguments should be the arguments to the command. Got: {:?}", args));
     };
 
-    let child_root_dir_path = "mydocker_root";
-    create_root(child_root_dir_path).with_context(|| "Initial root directory setup")?;
-
     if command.as_str() == "ls" {
         println!("OK");
     }
+    let child_root_dir_path = "mydocker_root";
+    create_root(child_root_dir_path).with_context(|| "Initial root directory setup")?;
+
 
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
