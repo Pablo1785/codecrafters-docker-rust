@@ -39,7 +39,7 @@ fn main() -> Result<()> {
             libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS | libc::SIGCHLD,
             arg_ptr,
         );
-        libc::waitpid(child_pid, child_exit_status_ptr, libc::WEXITED);
+        libc::waitpid(child_pid, child_exit_status_ptr, libc::__WCLONE);
     }
     if child_exit_status_ptr.is_null() {
         println!("NULL exit status!");
