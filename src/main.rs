@@ -1,4 +1,4 @@
-use std::{path::PathBuf, ffi::CString};
+use std::{ffi::CString, path::PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use libc::c_void;
@@ -19,7 +19,6 @@ fn main() -> Result<()> {
     let child_root_dir_path = "mydocker_root";
     create_root(child_root_dir_path).with_context(|| "Initial root directory setup")?;
 
-
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
@@ -27,9 +26,18 @@ fn main() -> Result<()> {
     unsafe {
         let child_stack_size = 1024 * 1024;
         let child_stack = libc::malloc(child_stack_size);
-        let mut arg = ChildCommandArgs {command, command_args, child_root_dir_path};
+        let mut arg = ChildCommandArgs {
+            command,
+            command_args,
+            child_root_dir_path,
+        };
         let arg_ptr = &mut arg as *mut _ as *mut libc::c_void;
-        let child_pid = libc::clone(run, child_stack.add(child_stack_size), libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS, arg_ptr);
+        let child_pid = libc::clone(
+            run,
+            child_stack.add(child_stack_size),
+            libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS,
+            arg_ptr,
+        );
         libc::waitpid(child_pid, child_exit_status_ptr, 0);
     }
 
@@ -71,37 +79,35 @@ struct ChildCommandArgs<'a> {
 
 #[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
-    let Some(&ChildCommandArgs { command, command_args, child_root_dir_path }) = (unsafe {
+    let Some(&ChildCommandArgs {
+        command,
+        command_args,
+        child_root_dir_path,
+    }) = (unsafe {
         let arg_struct: *mut ChildCommandArgs = arg.cast();
         arg_struct.as_ref()
-    }) else {
-        return -1
+    })
+    else {
+        return -1;
     };
-    let chroot_success_code = unsafe { libc::chroot(CString::new(child_root_dir_path).unwrap().as_ptr()) };
+    let chroot_success_code =
+        unsafe { libc::chroot(CString::new(child_root_dir_path).unwrap().as_ptr()) };
     if chroot_success_code != 0 {
         let os_err = std::io::Error::last_os_error();
         return -1;
     }
     std::env::set_current_dir(child_root_dir_path).unwrap();
-    let entries: Vec<_> = std::fs::read_dir(".").unwrap().collect();
-    println!("Current dir contents: {entries:#?}");
     match run_command_as_child(command, command_args) {
         Ok(output) => output.status.code().unwrap_or(-1),
-        Err(err) => {
-            println!("{err}");
-            -1
-        },
+        Err(_) => -1,
     }
 }
 
 fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::process::Output> {
-    let p = PathBuf::from(command);
-    println!("Command: {command}. Args: {command_args:#?}");
     let output = std::process::Command::new(command)
         .args(command_args)
-        .output();
-    println!("Output: {output:#?}");
-    let output = output.unwrap();
+        .output()
+        .with_context(|| format!("Tried running {} with args: {:?}", command, command_args))?;
 
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
     println!("{}", std_out);
@@ -116,15 +122,22 @@ fn cleanup(child_root_dir_path: &str) -> Result<()> {
 
 fn copy_binary(child_root_dir_path: &str, command: &str) -> Result<()> {
     let root_p = PathBuf::from(child_root_dir_path);
-    let bin_target = root_p.join(command.strip_prefix("/").ok_or_else(|| anyhow!("Binary must start with '/'. Binary path: {}", command))?);
+    let bin_target = root_p.join(
+        command
+            .strip_prefix("/")
+            .ok_or_else(|| anyhow!("Binary must start with '/'. Binary path: {}", command))?,
+    );
     let p = PathBuf::from(&bin_target);
     std::fs::create_dir_all(
         p.parent()
             .ok_or_else(|| anyhow!("No parent dir for target: {}", bin_target.display()))?,
     )?;
-    match std::fs::copy(command, p)
-        .with_context(|| format!("Copying binary to mydocker root. Target: {}", bin_target.display()))
-    {
+    match std::fs::copy(command, p).with_context(|| {
+        format!(
+            "Copying binary to mydocker root. Target: {}",
+            bin_target.display()
+        )
+    }) {
         Ok(_) => Ok(()),
         Err(err) => {
             cleanup(child_root_dir_path)?;
