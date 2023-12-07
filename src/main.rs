@@ -37,8 +37,6 @@ fn main() -> Result<()> {
         libc::waitpid(child_pid, child_exit_status_ptr, 0);
     }
 
-    println!("OK");
-
     if let Some(&child_exit_code) = unsafe { child_exit_status_ptr.as_ref() } {
         std::process::exit(child_exit_code);
     }
@@ -76,6 +74,7 @@ struct ChildCommandArgs<'a> {
 
 #[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
+    println!("OK");
     let Some(ChildCommandArgs { command, command_args }) = (unsafe {
         let arg_struct: *mut ChildCommandArgs = arg.cast();
         arg_struct.as_ref()
