@@ -67,10 +67,7 @@ fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::p
             )
         })?;
     let std_out = std::str::from_utf8(&output.stdout)?.trim();
-    print!("{}", std_out);
-    if !std_out.ends_with("\n") {
-        println!("");
-    }
+    println!("{}", std_out);
     let std_err = std::str::from_utf8(&output.stderr)?.trim();
     eprintln!("{}", std_err);
     Ok(output)
@@ -81,19 +78,15 @@ fn cleanup(child_root_dir_path: &str) -> Result<()> {
 }
 
 fn copy_binary(child_root_dir_path: &str, command: &str) -> Result<()> {
-    let bin_target = format!(
-        "{child_root_dir_path}/{}",
-        command
-            .strip_prefix("/")
-            .ok_or(anyhow!("Binary must start with a '/'"))?
-    );
+    let root_p = PathBuf::from(child_root_dir_path);
+    let bin_target = root_p.join(command.strip_prefix("/").ok_or_else(|| anyhow!("Binary must start with '/'. Binary path: {}", command))?);
     let p = PathBuf::from(&bin_target);
     std::fs::create_dir_all(
         p.parent()
-            .ok_or_else(|| anyhow!("No parent dir for target: {bin_target}"))?,
+            .ok_or_else(|| anyhow!("No parent dir for target: {}", bin_target.display()))?,
     )?;
     match std::fs::copy(command, p)
-        .with_context(|| format!("Copying binary to mydocker root. Target: {bin_target}"))
+        .with_context(|| format!("Copying binary to mydocker root. Target: {}", bin_target.display()))
     {
         Ok(_) => Ok(()),
         Err(err) => {
