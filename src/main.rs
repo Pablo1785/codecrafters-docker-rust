@@ -44,12 +44,7 @@ fn main() -> Result<()> {
     if child_exit_status_ptr.is_null() {
         println!("NULL exit status!");
     }
-
-    if let Some(&child_exit_code) = unsafe { child_exit_status_ptr.as_ref() } {
-        std::process::exit(child_exit_code);
-    }
-
-    Ok(())
+    std::process::exit(child_exit_status)
 }
 
 fn create_root(child_root_dir_path: &str) -> Result<()> {
