@@ -38,13 +38,23 @@ fn main() -> Result<()> {
 
 
 fn create_root(child_root_dir_path: &str) -> Result<()> {
-    std::fs::create_dir(child_root_dir_path).with_context(|| "Creating root directory for mydocker")?;
+    let p = std::path::PathBuf::from(child_root_dir_path);
+    if !p.exists() {
+        std::fs::create_dir(child_root_dir_path).with_context(|| "Creating root directory for mydocker")?;
+    }
+    let dev = p.join("dev");
 
     // Create /dev/null
-    std::fs::create_dir(format!("{child_root_dir_path}/dev"))
-        .with_context(|| "Creating dev directory in the root directory of mydocker")?;
-    std::fs::File::create(format!("{child_root_dir_path}/dev/null"))
-        .with_context(|| "Creating null file in /dev/ of root directory of mydocker")?;
+    if !dev.exists() {
+        std::fs::create_dir(format!("{child_root_dir_path}/dev"))
+            .with_context(|| "Creating dev directory in the root directory of mydocker")?;
+    }
+
+    let null = dev.join("null");
+    if !null.exists() {
+        std::fs::File::create(format!("{child_root_dir_path}/dev/null"))
+            .with_context(|| "Creating null file in /dev/ of root directory of mydocker")?;
+    }
     Ok(())
 }
 
