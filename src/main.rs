@@ -25,14 +25,9 @@ fn main() -> Result<()> {
 
     let child_exit_status_ptr = std::ptr::null_mut();
     unsafe {
-        let chroot_success_code = libc::chroot(CString::new(child_root_dir_path)?.as_ptr());
-        if chroot_success_code != 0 {
-            let os_err = std::io::Error::last_os_error();
-            return Err(anyhow!("Chroot error code: {chroot_success_code}. Last OS error: {os_err}"));
-        }
         let child_stack_size = 1024 * 1024;
         let child_stack = libc::malloc(child_stack_size);
-        let mut arg = ChildCommandArgs {command, command_args};
+        let mut arg = ChildCommandArgs {command, command_args, child_root_dir_path};
         let arg_ptr = &mut arg as *mut _ as *mut libc::c_void;
         let child_pid = libc::clone(run, child_stack.add(child_stack_size), libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS, arg_ptr);
         libc::waitpid(child_pid, child_exit_status_ptr, 0);
@@ -70,19 +65,25 @@ fn create_root(child_root_dir_path: &str) -> Result<()> {
 #[repr(C)]
 struct ChildCommandArgs<'a> {
     command: &'a str,
-    command_args: &'a [String]
+    command_args: &'a [String],
+    child_root_dir_path: &'a str,
 }
 
 #[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
-    let entries: Vec<_> = std::fs::read_dir(".").unwrap().collect();
-    println!("Current dir contents: {entries:#?}");
-    let Some(ChildCommandArgs { command, command_args }) = (unsafe {
+    let Some(&ChildCommandArgs { command, command_args, child_root_dir_path }) = (unsafe {
         let arg_struct: *mut ChildCommandArgs = arg.cast();
         arg_struct.as_ref()
     }) else {
         return -1
     };
+    let chroot_success_code = unsafe { libc::chroot(CString::new(child_root_dir_path).unwrap().as_ptr()) };
+    if chroot_success_code != 0 {
+        let os_err = std::io::Error::last_os_error();
+        return -1;
+    }
+    let entries: Vec<_> = std::fs::read_dir(".").unwrap().collect();
+    println!("Current dir contents: {entries:#?}");
     match run_command_as_child(command, command_args) {
         Ok(output) => output.status.code().unwrap_or(-1),
         Err(err) => {
