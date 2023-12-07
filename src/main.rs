@@ -34,7 +34,7 @@ fn main() -> Result<()> {
         let child_stack = libc::malloc(child_stack_size);
         let mut arg = ChildCommandArgs {command, command_args};
         let arg_ptr = &mut arg as *mut _ as *mut libc::c_void;
-        let child_pid = libc::clone(run, child_stack.add(child_stack_size), libc::CLONE_NEWPID | libc::CLONE_IO, arg_ptr);
+        let child_pid = libc::clone(run, child_stack.add(child_stack_size), libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS, arg_ptr);
         libc::waitpid(child_pid, child_exit_status_ptr, 0);
     }
 
