@@ -18,13 +18,13 @@ fn main() -> Result<()> {
     let child_root_dir_path = "mydocker_root";
     create_root(child_root_dir_path).with_context(|| "Initial root directory setup")?;
 
-    if command_args[0].as_str() == "ls" {
-        println!("OK");
-    }
 
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
+    if command_args[0].as_str() == "ls" {
+        println!("OK");
+    }
     unsafe {
         libc::chroot(child_root_dir_path.as_ptr().cast());
     }
