@@ -1,7 +1,6 @@
 use std::{ffi::CString, path::PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use libc::c_void;
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
 fn main() -> Result<()> {
@@ -22,29 +21,22 @@ fn main() -> Result<()> {
     // TODO: Copy the executed binary
     copy_binary(child_root_dir_path, &command)?;
 
-    let mut child_exit_status = 0;
-    let child_exit_status_ptr = &mut child_exit_status as *mut _; 
+    let chroot_path = CString::new(child_root_dir_path)?;
+    let chroot_success_code =
+        unsafe { libc::chroot(chroot_path.as_ptr()) };
+    if chroot_success_code != 0 {
+        let os_err = std::io::Error::last_os_error();
+        return Err(anyhow!("chroot failed, last OS error: {}", os_err));
+    }
+
+    #[cfg(target_os = "linux")]
     unsafe {
-        let child_stack_size = 1024 * 1024;
-        let child_stack = libc::malloc(child_stack_size);
-        let mut arg = ChildCommandArgs {
-            command,
-            command_args,
-            child_root_dir_path,
-        };
-        let arg_ptr = &mut arg as *mut _ as *mut libc::c_void;
-        let child_pid = libc::clone(
-            run,
-            child_stack.add(child_stack_size),
-            libc::CLONE_NEWPID | libc::CLONE_IO | libc::CLONE_FS | libc::SIGCHLD,
-            arg_ptr,
-        );
-        libc::waitpid(child_pid, child_exit_status_ptr, 0);
+        libc::unshare(libc::CLONE_NEWPID);
     }
-    if child_exit_status_ptr.is_null() {
-        println!("NULL exit status!");
+    if let Some(child_exit_code) = run_command_as_child(command, command_args)?.status.code() {
+        std::process::exit(child_exit_code);
     }
-    std::process::exit(libc::WEXITSTATUS(child_exit_status))
+    Ok(())
 }
 
 fn create_root(child_root_dir_path: &str) -> Result<()> {
@@ -67,41 +59,6 @@ fn create_root(child_root_dir_path: &str) -> Result<()> {
             .with_context(|| "Creating null file in /dev/ of root directory of mydocker")?;
     }
     Ok(())
-}
-
-#[repr(C)]
-struct ChildCommandArgs<'a> {
-    command: &'a str,
-    command_args: &'a [String],
-    child_root_dir_path: &'a str,
-}
-
-#[no_mangle]
-extern "C" fn run(arg: *mut c_void) -> i32 {
-    println!("Child pid: {}", unsafe{libc::getpid()});
-    let Some(&ChildCommandArgs {
-        command,
-        command_args,
-        child_root_dir_path,
-    }) = (unsafe {
-        let arg_struct: *mut ChildCommandArgs = arg.cast();
-        arg_struct.as_ref()
-    })
-    else {
-        return -1;
-    };
-    let chroot_path = CString::new(child_root_dir_path).unwrap();
-    let chroot_success_code =
-        unsafe { libc::chroot(chroot_path.as_ptr()) };
-    if chroot_success_code != 0 {
-        let _os_err = std::io::Error::last_os_error();
-        return -1;
-    }
-    std::env::set_current_dir(child_root_dir_path).unwrap();
-    match run_command_as_child(command, command_args) {
-        Ok(output) => output.status.code().unwrap_or(-1),
-        Err(_) => -1,
-    }
 }
 
 fn run_command_as_child(command: &str, command_args: &[String]) -> Result<std::process::Output> {
