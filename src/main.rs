@@ -72,7 +72,6 @@ struct ChildCommandArgs<'a> {
     command_args: &'a [String]
 }
 
-#[no_mangle]
 extern "C" fn run(arg: *mut c_void) -> i32 {
     println!("OK");
     let Some(ChildCommandArgs { command, command_args }) = (unsafe {
