@@ -89,9 +89,10 @@ fn parse_args<'a>() -> Result<(String, String, String, Vec<String>)> {
         ));
     };
     let mut parts = image_name_and_tag.split(':');
-    let (Some(image_name), Some(image_tag)) = (parts.next(), parts.next()) else {
+    let Some(image_name) = parts.next() else {
         return Err(anyhow!("Image specifier must contain a name and a tag split by ':', ex. 'ubuntu:latest'. Actual specifier: {image_name_and_tag}"));
     };
+    let image_tag = parts.next().unwrap_or("latest");
     let Some(command) = args.next() else {
         return Err(anyhow!(
             "Too few arguments. 3rd argument should be the command to run. Got: {:?}",
