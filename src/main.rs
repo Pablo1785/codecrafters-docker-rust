@@ -1,4 +1,8 @@
-use std::{ffi::CString, path::{Path, PathBuf}, str::FromStr};
+use std::{
+    ffi::CString,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 
 use anyhow::{anyhow, Context, Result};
 use reqwest::header::AUTHORIZATION;
@@ -81,7 +85,7 @@ impl<T> Cleanup<T> for Result<T> {
 
 fn parse_args<'a>() -> Result<(String, String, String, Vec<String>)> {
     let mut args = std::env::args().skip(2);
-    
+
     let Some(image_name_and_tag) = args.next() else {
         return Err(anyhow!(
             "Too few arguments. 2nd argument should be the image to pull. Got: {:?}",
@@ -92,7 +96,12 @@ fn parse_args<'a>() -> Result<(String, String, String, Vec<String>)> {
     let Some(image_name) = parts.next() else {
         return Err(anyhow!("Image specifier must contain a name and a tag split by ':', ex. 'ubuntu:latest'. Actual specifier: {image_name_and_tag}"));
     };
-    let image_tag = parts.next().unwrap_or("latest");
+    let image_name = if image_name.contains('/') {
+        image_name.to_string()
+    } else {
+        format!("library/{image_name}")
+    };
+    let image_tag = parts.next().unwrap_or("latest").to_string();
     let Some(command) = args.next() else {
         return Err(anyhow!(
             "Too few arguments. 3rd argument should be the command to run. Got: {:?}",
@@ -104,7 +113,7 @@ fn parse_args<'a>() -> Result<(String, String, String, Vec<String>)> {
         return Err(anyhow!("Too few arguments. 4th and more arguments should be the arguments to the command. Got: {:?}", std::env::args()));
     };
 
-    Ok((image_name.to_string(), image_tag.to_string(), command, command_args))
+    Ok((image_name, image_tag, command, command_args))
 }
 
 fn create_root(root_path: impl AsRef<Path>) -> Result<()> {
