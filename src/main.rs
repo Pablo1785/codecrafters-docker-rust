@@ -5,15 +5,75 @@ use std::{
 };
 
 use anyhow::{anyhow, Context, Result};
-use reqwest::header::AUTHORIZATION;
+use reqwest::header::ACCEPT;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
+struct Manifest {
+    schemaVersion: u8,
+    mediaType: String,
+    config: Config,
+    layers: Vec<Layer>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Config {
+    mediaType: String,
+    size: u64,
+    digest: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Layer {
+    mediaType: String,
+    size: u64,
+    digest: String,
+    urls: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ManifestList {
+    schemaVersion: u8,
+    mediaType: String,
+    manifests: Vec<ManifestListEntry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ManifestListEntry {
+    mediaType: Option<String>,
+    digest: String,
+    size: u64,
+    platform: Platform,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Platform {
+    architecture: String,
+    os: String,
+
+    os_version: Option<String>,
+    os_features: Option<Vec<String>>,
+    variant: Option<String>,
+    features: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum ImageManifest {
+    Single(Manifest),
+    List(ManifestList),
+}
+
+#[derive(Debug, Deserialize)]
 struct JWT {
     token: String,
     access_token: String,
     expires_in: u64,
     issued_at: String,
 }
+
+const SUPPORTED_IMAGE_ARCHS: [&str; 5] = ["amd", "amd64", "arm", "arm64", "x86"];
+const SUPPORTED_IMAGE_OS: [&str; 1] = ["linux"];
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
 fn main() -> Result<()> {
@@ -22,30 +82,61 @@ fn main() -> Result<()> {
 
     let client = reqwest::blocking::Client::new();
 
-    let auth_url = format!("https://auth.docker.io/token?service=registry.docker.io&scope=repository:{image_name}:pull");
-    let token_res = client
-        .get(auth_url)
-        .send()
-        .with_context(|| "Getting JWT token")?;
-    println!("{:#?}", &token_res);
-    let jwt: JWT = token_res
-        .json()
-        .with_context(|| "Parsing JWT response body")?;
+    let jwt: JWT = get_token(&client, &image_name, &image_tag)?;
 
-    let manifest_url =
-        format!("https://registry-1.docker.io/v2/{image_name}/manifests/{image_tag}");
-    let manifest_url =
-        reqwest::Url::from_str(&manifest_url).with_context(|| "Building image manifest GET URL")?;
-    let manifest_res = client
-        .get(manifest_url)
-        .header(AUTHORIZATION, format!("Bearer {}", jwt.token))
-        .send()
-        .with_context(|| "Getting image manifest")?;
-    println!("{:#?}", &manifest_res);
-    let manifest = manifest_res
-        .text()
-        .with_context(|| "Parsing image manifest response body")?;
-    println!("{:#?}", manifest);
+    let accept_header_manifest_v2 = "application/vnd.docker.distribution.manifest.v2+json";
+    let manifest = download_manifest(
+        &client,
+        &jwt.token,
+        &image_name,
+        &image_tag,
+        accept_header_manifest_v2,
+    )?;
+
+    let layers: Vec<Layer> = match manifest {
+        ImageManifest::Single(Manifest { layers, .. }) => layers,
+        ImageManifest::List(ManifestList { manifests, .. }) => {
+            let ManifestListEntry {
+                mediaType, digest, ..
+            } = manifests
+                .into_iter()
+                .find(
+                    |ManifestListEntry {
+                         platform:
+                             Platform {
+                                 architecture, os, ..
+                             },
+                         ..
+                     }| {
+                        SUPPORTED_IMAGE_ARCHS.contains(&architecture.as_str())
+                            && SUPPORTED_IMAGE_OS.contains(&os.as_str())
+                    },
+                )
+                .with_context(|| "Manifest list does not contain supported arch+os combination")?;
+            let ImageManifest::Single(Manifest { layers, .. }) = download_manifest(
+                &client,
+                &jwt.token,
+                &image_name,
+                &digest,
+                &mediaType.unwrap_or(accept_header_manifest_v2.to_string()),
+            )
+            .with_context(|| "Downloading platform specific image manifest")?
+            else {
+                panic!("Downloading platform specific image manifest from the ManifestList returned another ManifestList. It should have returned a single Manifest instead.")
+            };
+            layers
+        }
+    };
+
+    let blob_digests: Vec<String> = layers
+        .into_iter()
+        .map(|Layer { digest, .. }| digest)
+        .collect();
+
+    println!("Blob digests: {:#?}", blob_digests);
+
+    todo!("Download and unpack layers");
+
     todo!();
     let child_root_dir_path = PathBuf::from("mydocker_root");
     run_sandbox(&child_root_dir_path, &command, &command_args).cleanup(child_root_dir_path)
@@ -194,4 +285,39 @@ fn copy_binary(root_path: impl AsRef<Path>, command: &str) -> Result<()> {
             )
         })
         .map(|_| ())
+}
+
+fn get_token(client: &reqwest::blocking::Client, image_name: &str, image_tag: &str) -> Result<JWT> {
+    let auth_url = format!("https://auth.docker.io/token?service=registry.docker.io&scope=repository:{image_name}:pull");
+    let token_res = client
+        .get(auth_url)
+        .send()
+        .with_context(|| "Getting JWT token")?;
+    println!("{:#?}", &token_res);
+    token_res
+        .json()
+        .with_context(|| "Parsing JWT response body")
+}
+
+fn download_manifest(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    image_name: &str,
+    image_tag_or_digest: &str,
+    accept_header: &str,
+) -> Result<ImageManifest> {
+    let manifest_url =
+        format!("https://registry-1.docker.io/v2/{image_name}/manifests/{image_tag_or_digest}");
+    let manifest_url =
+        reqwest::Url::from_str(&manifest_url).with_context(|| "Building image manifest GET URL")?;
+    let manifest_res = client
+        .get(manifest_url)
+        .bearer_auth(token)
+        .header(ACCEPT, accept_header)
+        .send()
+        .with_context(|| "Getting image manifest")?;
+    println!("{:#?}", &manifest_res);
+    manifest_res
+        .json::<ImageManifest>()
+        .with_context(|| "Parsing image manifest response body")
 }
