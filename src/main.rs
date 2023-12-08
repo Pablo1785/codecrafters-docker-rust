@@ -1,14 +1,48 @@
-use std::{
-    ffi::CString,
-    path::{Path, PathBuf},
-};
+use std::{ffi::CString, path::{Path, PathBuf}, str::FromStr};
 
 use anyhow::{anyhow, Context, Result};
+use reqwest::header::AUTHORIZATION;
+
+#[derive(Debug, serde::Deserialize)]
+struct JWT {
+    token: String,
+    access_token: String,
+    expires_in: u64,
+    issued_at: String,
+}
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
 fn main() -> Result<()> {
-    let (command, command_args) = parse_args().with_context(|| "Parsing args failed")?;
+    let (image_name, image_tag, command, command_args) =
+        parse_args().with_context(|| "Parsing args failed")?;
 
+    let client = reqwest::blocking::Client::new();
+
+    let auth_url = format!("https://auth.docker.io/token?service=registry.docker.io&scope=repository:{image_name}:pull");
+    let token_res = client
+        .get(auth_url)
+        .send()
+        .with_context(|| "Getting JWT token")?;
+    println!("{:#?}", &token_res);
+    let jwt: JWT = token_res
+        .json()
+        .with_context(|| "Parsing JWT response body")?;
+
+    let manifest_url =
+        format!("https://registry-1.docker.io/v2/{image_name}/manifests/{image_tag}");
+    let manifest_url =
+        reqwest::Url::from_str(&manifest_url).with_context(|| "Building image manifest GET URL")?;
+    let manifest_res = client
+        .get(manifest_url)
+        .header(AUTHORIZATION, format!("Bearer {}", jwt.token))
+        .send()
+        .with_context(|| "Getting image manifest")?;
+    println!("{:#?}", &manifest_res);
+    let manifest = manifest_res
+        .text()
+        .with_context(|| "Parsing image manifest response body")?;
+    println!("{:#?}", manifest);
+    todo!();
     let child_root_dir_path = PathBuf::from("mydocker_root");
     run_sandbox(&child_root_dir_path, &command, &command_args).cleanup(child_root_dir_path)
 }
@@ -23,10 +57,7 @@ fn run_sandbox(root_path: impl AsRef<Path>, command: &str, command_args: &[Strin
 
     sandbox_processes()?;
 
-    if let Some(child_exit_code) = run_command(&command, &command_args)?
-        .status
-        .code()
-    {
+    if let Some(child_exit_code) = run_command(&command, &command_args)?.status.code() {
         std::process::exit(child_exit_code)
     }
     Ok(())
@@ -48,9 +79,20 @@ impl<T> Cleanup<T> for Result<T> {
     }
 }
 
-fn parse_args<'a>() -> Result<(String, Vec<String>)> {
-    let mut args = std::env::args().skip(3);
-    let Some(command) = args.nth(0) else {
+fn parse_args<'a>() -> Result<(String, String, String, Vec<String>)> {
+    let mut args = std::env::args().skip(2);
+    
+    let Some(image_name_and_tag) = args.next() else {
+        return Err(anyhow!(
+            "Too few arguments. 2nd argument should be the image to pull. Got: {:?}",
+            std::env::args()
+        ));
+    };
+    let mut parts = image_name_and_tag.split(':');
+    let (Some(image_name), Some(image_tag)) = (parts.next(), parts.next()) else {
+        return Err(anyhow!("Image specifier must contain a name and a tag split by ':', ex. 'ubuntu:latest'. Actual specifier: {image_name_and_tag}"));
+    };
+    let Some(command) = args.next() else {
         return Err(anyhow!(
             "Too few arguments. 3rd argument should be the command to run. Got: {:?}",
             std::env::args()
@@ -61,7 +103,7 @@ fn parse_args<'a>() -> Result<(String, Vec<String>)> {
         return Err(anyhow!("Too few arguments. 4th and more arguments should be the arguments to the command. Got: {:?}", std::env::args()));
     };
 
-    Ok((command, command_args))
+    Ok((image_name.to_string(), image_tag.to_string(), command, command_args))
 }
 
 fn create_root(root_path: impl AsRef<Path>) -> Result<()> {
