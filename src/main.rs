@@ -116,13 +116,6 @@ impl RegistryClient {
     }
 
     async fn download_layer_digests(&self, manifest: ImageManifest) -> Result<Vec<String>> {
-        let RegistryClient {
-            client,
-            jwt: JWT { token, .. },
-            image_name,
-            default_manifest_header,
-            ..
-        } = self;
         let layers: Vec<Layer> = match manifest {
             ImageManifest::Single(Manifest { layers, .. }) => layers,
             ImageManifest::List(ManifestList { manifests, .. }) => {
@@ -145,15 +138,13 @@ impl RegistryClient {
                     .with_context(|| {
                         "Manifest list does not contain supported arch+os combination"
                     })?;
-                let ImageManifest::Single(Manifest { layers, .. }) = download_manifest(
-                    client,
-                    token,
-                    image_name,
-                    &digest,
-                    &mediaType.unwrap_or(default_manifest_header.to_string()),
-                )
-                .await
-                .with_context(|| "Downloading platform specific image manifest")?
+                let ImageManifest::Single(Manifest { layers, .. }) = self
+                    .download_manifest(
+                        &mediaType.unwrap_or(self.default_manifest_header.to_string()),
+                        Some(&digest),
+                    )
+                    .await
+                    .with_context(|| "Downloading platform specific image manifest")?
                 else {
                     panic!("Downloading platform specific image manifest from the ManifestList returned another ManifestList. It should have returned a single Manifest instead.")
                 };
