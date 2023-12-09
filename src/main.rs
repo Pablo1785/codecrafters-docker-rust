@@ -180,7 +180,7 @@ async fn main() -> Result<()> {
                         let mut archive = tar::Archive::new(std::io::Cursor::new(bytes));
                         archive
                             .unpack(root_path_clone)
-                            .with_context(|| "Could not unpack layer")?;
+                            .with_context(|| format!("Could not unpack layer. Blob URL: {}", url))?;
                         Ok(())
                     }
                     Err(err) => return Err(err).with_context(|| "Blob URL parse error"),
