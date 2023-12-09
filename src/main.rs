@@ -4,9 +4,10 @@ use std::{
 };
 
 use anyhow::{anyhow, Context, Result};
-use registry_client::RegistryClient;
 
 mod registry_client;
+
+use registry_client::RegistryClient;
 
 struct Sandbox {
     root_path: PathBuf,
