@@ -65,12 +65,169 @@ enum ImageManifest {
     List(ManifestList),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 struct JWT {
     token: String,
     access_token: String,
     expires_in: u64,
     issued_at: String,
+}
+
+#[derive(Debug, Clone)]
+struct RegistryClient {
+    client: reqwest::Client,
+    jwt: JWT,
+    image_name: String,
+    image_tag: String,
+    default_manifest_header: String,
+}
+
+impl RegistryClient {
+    async fn download_manifest(
+        &self,
+        manifest_header: &str,
+        image_digest: Option<&str>,
+    ) -> Result<ImageManifest> {
+        let RegistryClient {
+            client,
+            jwt: JWT { token, .. },
+            image_name,
+            image_tag,
+            ..
+        } = self;
+        let manifest_url = format!(
+            "https://registry-1.docker.io/v2/{}/manifests/{}",
+            image_name,
+            image_digest.unwrap_or(image_tag)
+        );
+        let manifest_url = reqwest::Url::from_str(&manifest_url)
+            .with_context(|| "Building image manifest GET URL")?;
+        let manifest_res = client
+            .get(manifest_url)
+            .bearer_auth(token)
+            .header(ACCEPT, manifest_header)
+            .send()
+            .await
+            .with_context(|| "Getting image manifest")?;
+        manifest_res
+            .json::<ImageManifest>()
+            .await
+            .with_context(|| "Parsing image manifest response body")
+    }
+
+    async fn download_layer_digests(&self, manifest: ImageManifest) -> Result<Vec<String>> {
+        let RegistryClient {
+            client,
+            jwt: JWT { token, .. },
+            image_name,
+            default_manifest_header,
+            ..
+        } = self;
+        let layers: Vec<Layer> = match manifest {
+            ImageManifest::Single(Manifest { layers, .. }) => layers,
+            ImageManifest::List(ManifestList { manifests, .. }) => {
+                let ManifestListEntry {
+                    mediaType, digest, ..
+                } = manifests
+                    .into_iter()
+                    .find(
+                        |ManifestListEntry {
+                             platform:
+                                 Platform {
+                                     architecture, os, ..
+                                 },
+                             ..
+                         }| {
+                            SUPPORTED_IMAGE_ARCHS.contains(&architecture.as_str())
+                                && SUPPORTED_IMAGE_OS.contains(&os.as_str())
+                        },
+                    )
+                    .with_context(|| {
+                        "Manifest list does not contain supported arch+os combination"
+                    })?;
+                let ImageManifest::Single(Manifest { layers, .. }) = download_manifest(
+                    client,
+                    token,
+                    image_name,
+                    &digest,
+                    &mediaType.unwrap_or(default_manifest_header.to_string()),
+                )
+                .await
+                .with_context(|| "Downloading platform specific image manifest")?
+                else {
+                    panic!("Downloading platform specific image manifest from the ManifestList returned another ManifestList. It should have returned a single Manifest instead.")
+                };
+                layers
+            }
+        };
+
+        let blob_digests: Vec<String> = layers
+            .into_iter()
+            .map(|Layer { digest, .. }| digest)
+            .collect();
+        Ok(blob_digests)
+    }
+
+    async fn pull_image_layers(
+        &self,
+        root_path: impl AsRef<Path>,
+        blob_digests: Vec<String>,
+    ) -> Result<()> {
+        let base_image_blob_url = reqwest::Url::from_str(&format!(
+            "https://registry-1.docker.io/v2/{}/blobs/",
+            self.image_name
+        ))
+        .with_context(|| "Parsing registry API URL for downloading blobs")?;
+        let root_path = root_path.as_ref().to_owned();
+        let mut set = JoinSet::new();
+        for blob in blob_digests {
+            let image_blob_url = base_image_blob_url
+                .join(&blob.replace(":", "%3A"))
+                .with_context(|| "Blob URL parse error")?;
+            set.spawn(
+                self.clone()
+                    .download_decode_and_unpack_layer_blob(root_path.clone(), image_blob_url),
+            );
+        }
+
+        while let Some(join_res) = set.join_next().await {
+            join_res
+                .with_context(|| "Error joining blob download futures")?
+                .with_context(|| "Blob download error")?;
+        }
+        Ok(())
+    }
+
+    async fn download_decode_and_unpack_layer_blob(
+        self,
+        root_path: impl AsRef<Path>,
+        image_blob_url: reqwest::Url,
+    ) -> Result<()> {
+        let RegistryClient {
+            client,
+            jwt: JWT { token, .. },
+            ..
+        } = self;
+        let res = client
+            .get(image_blob_url.as_ref())
+            .bearer_auth(token)
+            .send()
+            .await
+            .with_context(|| format!("Blob download error. Blob URL: {}", image_blob_url))?;
+
+        let res = res
+            .error_for_status()
+            .with_context(|| format!("Blob download error. Blob URL: {}", image_blob_url))?;
+        let bytes = res.bytes().await.with_context(|| {
+            format!("Could not read body bytes for blob URL: {}", image_blob_url)
+        })?;
+        let decoded = flate2::read::GzDecoder::new(std::io::Cursor::new(bytes));
+        let mut archive = tar::Archive::new(decoded);
+        archive
+            .unpack(root_path)
+            .with_context(|| format!("Could not unpack layer. Blob URL: {}", image_blob_url))?;
+        Ok(())
+    }
 }
 
 const SUPPORTED_IMAGE_ARCHS: [&str; 5] = ["amd", "amd64", "arm", "arm64", "x86"];
@@ -84,111 +241,30 @@ async fn main() -> Result<()> {
 
     let client = reqwest::Client::new();
 
-    let jwt: JWT = get_token(&client, &image_name, &image_tag).await?;
+    let jwt: JWT = get_token(&client, &image_name).await?;
 
     let accept_header_manifest_v2 = "application/vnd.docker.distribution.manifest.v2+json";
-    let manifest = download_manifest(
-        &client,
-        &jwt.token,
-        &image_name,
-        &image_tag,
-        accept_header_manifest_v2,
-    )
-    .await?;
 
-    let layers: Vec<Layer> = match manifest {
-        ImageManifest::Single(Manifest { layers, .. }) => layers,
-        ImageManifest::List(ManifestList { manifests, .. }) => {
-            let ManifestListEntry {
-                mediaType, digest, ..
-            } = manifests
-                .into_iter()
-                .find(
-                    |ManifestListEntry {
-                         platform:
-                             Platform {
-                                 architecture, os, ..
-                             },
-                         ..
-                     }| {
-                        SUPPORTED_IMAGE_ARCHS.contains(&architecture.as_str())
-                            && SUPPORTED_IMAGE_OS.contains(&os.as_str())
-                    },
-                )
-                .with_context(|| "Manifest list does not contain supported arch+os combination")?;
-            let ImageManifest::Single(Manifest { layers, .. }) = download_manifest(
-                &client,
-                &jwt.token,
-                &image_name,
-                &digest,
-                &mediaType.unwrap_or(accept_header_manifest_v2.to_string()),
-            )
-            .await
-            .with_context(|| "Downloading platform specific image manifest")?
-            else {
-                panic!("Downloading platform specific image manifest from the ManifestList returned another ManifestList. It should have returned a single Manifest instead.")
-            };
-            layers
-        }
+    let registry_client = RegistryClient {
+        client,
+        jwt,
+        image_name,
+        image_tag,
+        default_manifest_header: accept_header_manifest_v2.to_string(),
     };
 
-    let blob_digests: Vec<String> = layers
-        .into_iter()
-        .map(|Layer { digest, .. }| digest)
-        .collect();
+    let manifest = registry_client
+        .download_manifest(accept_header_manifest_v2, None)
+        .await?;
 
-    let base_image_blob_url = reqwest::Url::from_str(&format!(
-        "https://registry-1.docker.io/v2/{image_name}/blobs/"
-    ))
-    .with_context(|| "Parsing registry API URL for downloading blobs")?;
+    let blob_digests: Vec<String> = registry_client.download_layer_digests(manifest).await?;
 
     let child_root_dir_path = PathBuf::from("mydocker_root");
     create_root(&child_root_dir_path).with_context(|| "Initial root directory setup")?;
 
-    let mut set = JoinSet::new();
-    let abort_handles: Vec<_> = blob_digests
-        .into_iter()
-        .map(|blob| {
-            let async_client_clone = client.clone();
-            let base_image_blob_url_clone = base_image_blob_url.clone();
-            let root_path_clone = child_root_dir_path.clone();
-            let token_clone = jwt.token.clone();
-            set.spawn(async move {
-                let maybe_url = base_image_blob_url_clone.join(&blob.replace(":", "%3A"));
-                match maybe_url {
-                    Ok(url) => {
-                        let res = async_client_clone
-                            .get(url.as_ref())
-                            .bearer_auth(token_clone)
-                            .send()
-                            .await
-                            .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
-
-                        let res = res
-                            .error_for_status()
-                            .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
-                        let bytes = res.bytes().await.with_context(|| {
-                            format!("Could not read body bytes for blob URL: {}", url)
-                        })?;
-                        let decoded = flate2::read::GzDecoder::new(std::io::Cursor::new(bytes));
-                        let mut archive = tar::Archive::new(decoded);
-                        archive
-                            .unpack(root_path_clone)
-                            .with_context(|| format!("Could not unpack layer. Blob URL: {}", url))?;
-                        Ok(())
-                    }
-                    Err(err) => return Err(err).with_context(|| "Blob URL parse error"),
-                }
-            })
-        })
-        .collect();
-
-    let mut blobs = Vec::with_capacity(set.len());
-    while let Some(join_res) = set.join_next().await {
-        let res = join_res.with_context(|| "Error joining blob download futures")?;
-        let body_bytes = res.with_context(|| "Blob download error")?;
-        blobs.push(body_bytes);
-    }
+    registry_client
+        .pull_image_layers(&child_root_dir_path, blob_digests)
+        .await?;
 
     run_sandbox(&child_root_dir_path, &command, &command_args).cleanup(child_root_dir_path)
 }
@@ -224,7 +300,7 @@ impl<T> Cleanup<T> for Result<T> {
     }
 }
 
-fn parse_args<'a>() -> Result<(String, String, String, Vec<String>)> {
+fn parse_args() -> Result<(String, String, String, Vec<String>)> {
     let mut args = std::env::args().skip(2);
 
     let Some(image_name_and_tag) = args.next() else {
@@ -337,7 +413,7 @@ fn copy_binary(root_path: impl AsRef<Path>, command: &str) -> Result<()> {
         .map(|_| ())
 }
 
-async fn get_token(client: &reqwest::Client, image_name: &str, image_tag: &str) -> Result<JWT> {
+async fn get_token(client: &reqwest::Client, image_name: &str) -> Result<JWT> {
     let auth_url = format!("https://auth.docker.io/token?service=registry.docker.io&scope=repository:{image_name}:pull");
     let token_res = client
         .get(auth_url)
@@ -372,4 +448,115 @@ async fn download_manifest(
         .json::<ImageManifest>()
         .await
         .with_context(|| "Parsing image manifest response body")
+}
+
+async fn download_layer_digests(
+    client: &reqwest::Client,
+    token: &str,
+    image_name: &str,
+    accept_header: &str,
+    manifest: ImageManifest,
+) -> Result<Vec<String>> {
+    let layers: Vec<Layer> = match manifest {
+        ImageManifest::Single(Manifest { layers, .. }) => layers,
+        ImageManifest::List(ManifestList { manifests, .. }) => {
+            let ManifestListEntry {
+                mediaType, digest, ..
+            } = manifests
+                .into_iter()
+                .find(
+                    |ManifestListEntry {
+                         platform:
+                             Platform {
+                                 architecture, os, ..
+                             },
+                         ..
+                     }| {
+                        SUPPORTED_IMAGE_ARCHS.contains(&architecture.as_str())
+                            && SUPPORTED_IMAGE_OS.contains(&os.as_str())
+                    },
+                )
+                .with_context(|| "Manifest list does not contain supported arch+os combination")?;
+            let ImageManifest::Single(Manifest { layers, .. }) = download_manifest(
+                client,
+                token,
+                image_name,
+                &digest,
+                &mediaType.unwrap_or(accept_header.to_string()),
+            )
+            .await
+            .with_context(|| "Downloading platform specific image manifest")?
+            else {
+                panic!("Downloading platform specific image manifest from the ManifestList returned another ManifestList. It should have returned a single Manifest instead.")
+            };
+            layers
+        }
+    };
+
+    let blob_digests: Vec<String> = layers
+        .into_iter()
+        .map(|Layer { digest, .. }| digest)
+        .collect();
+    Ok(blob_digests)
+}
+
+async fn download_decode_and_unpack_layer_blob(
+    client: reqwest::Client,
+    token: String,
+    root_path: impl AsRef<Path>,
+    image_blob_url: reqwest::Url,
+) -> Result<()> {
+    let res = client
+        .get(image_blob_url.as_ref())
+        .bearer_auth(token)
+        .send()
+        .await
+        .with_context(|| format!("Blob download error. Blob URL: {}", image_blob_url))?;
+
+    let res = res
+        .error_for_status()
+        .with_context(|| format!("Blob download error. Blob URL: {}", image_blob_url))?;
+    let bytes = res
+        .bytes()
+        .await
+        .with_context(|| format!("Could not read body bytes for blob URL: {}", image_blob_url))?;
+    let decoded = flate2::read::GzDecoder::new(std::io::Cursor::new(bytes));
+    let mut archive = tar::Archive::new(decoded);
+    archive
+        .unpack(root_path)
+        .with_context(|| format!("Could not unpack layer. Blob URL: {}", image_blob_url))?;
+    Ok(())
+}
+
+async fn pull_image_layers(
+    client: &reqwest::Client,
+    token: &str,
+    image_name: &str,
+    root_path: impl AsRef<Path>,
+    blob_digests: Vec<String>,
+) -> Result<()> {
+    let base_image_blob_url = reqwest::Url::from_str(&format!(
+        "https://registry-1.docker.io/v2/{image_name}/blobs/"
+    ))
+    .with_context(|| "Parsing registry API URL for downloading blobs")?;
+    let root_path = root_path.as_ref().to_owned();
+    let mut set = JoinSet::new();
+    for blob in blob_digests {
+        let image_blob_url = base_image_blob_url
+            .join(&blob.replace(":", "%3A"))
+            .with_context(|| "Blob URL parse error")?;
+        set.spawn(download_decode_and_unpack_layer_blob(
+            client.clone(),
+            token.to_string(),
+            root_path.clone(),
+            image_blob_url,
+        ));
+    }
+
+    while let Some(join_res) = set.join_next().await {
+        join_res
+            .with_context(|| "Error joining blob download futures")?
+            .with_context(|| "Blob download error")?;
+    }
+    Ok(())
 }
