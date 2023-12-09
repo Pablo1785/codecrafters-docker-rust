@@ -1,12 +1,16 @@
 use std::{
     ffi::CString,
+    io::Write,
     path::{Path, PathBuf},
     str::FromStr,
 };
 
 use anyhow::{anyhow, Context, Result};
+use bytes::Bytes;
 use reqwest::header::ACCEPT;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
+use tokio::task::JoinSet;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Manifest {
@@ -76,13 +80,14 @@ const SUPPORTED_IMAGE_ARCHS: [&str; 5] = ["amd", "amd64", "arm", "arm64", "x86"]
 const SUPPORTED_IMAGE_OS: [&str; 1] = ["linux"];
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let (image_name, image_tag, command, command_args) =
         parse_args().with_context(|| "Parsing args failed")?;
 
-    let client = reqwest::blocking::Client::new();
+    let client = reqwest::Client::new();
 
-    let jwt: JWT = get_token(&client, &image_name, &image_tag)?;
+    let jwt: JWT = get_token(&client, &image_name, &image_tag).await?;
 
     let accept_header_manifest_v2 = "application/vnd.docker.distribution.manifest.v2+json";
     let manifest = download_manifest(
@@ -91,7 +96,8 @@ fn main() -> Result<()> {
         &image_name,
         &image_tag,
         accept_header_manifest_v2,
-    )?;
+    )
+    .await?;
 
     let layers: Vec<Layer> = match manifest {
         ImageManifest::Single(Manifest { layers, .. }) => layers,
@@ -120,6 +126,7 @@ fn main() -> Result<()> {
                 &digest,
                 &mediaType.unwrap_or(accept_header_manifest_v2.to_string()),
             )
+            .await
             .with_context(|| "Downloading platform specific image manifest")?
             else {
                 panic!("Downloading platform specific image manifest from the ManifestList returned another ManifestList. It should have returned a single Manifest instead.")
@@ -135,16 +142,66 @@ fn main() -> Result<()> {
 
     println!("Blob digests: {:#?}", blob_digests);
 
+    let base_image_blob_url = reqwest::Url::from_str(&format!(
+        "https://registry-1.docker.io/v2/{image_name}/blobs/"
+    ))
+    .with_context(|| "Parsing registry API URL for downloading blobs")?;
+
+    let child_root_dir_path = PathBuf::from("mydocker_root");
+    create_root(&child_root_dir_path).with_context(|| "Initial root directory setup")?;
+
+    let mut set = JoinSet::new();
+    let abort_handles: Vec<_> = blob_digests
+        .into_iter()
+        .map(|blob| {
+            let async_client_clone = client.clone();
+            let base_image_blob_url_clone = base_image_blob_url.clone();
+            let root_path_clone = child_root_dir_path.clone();
+            let token_clone = jwt.token.clone();
+            set.spawn(async move {
+                let maybe_url = base_image_blob_url_clone.join(&blob.replace(":", "%3A"));
+                println!("URL: {:#?}", maybe_url);
+                match maybe_url {
+                    Ok(url) => {
+                        let res = async_client_clone
+                            .get(url.as_ref())
+                            .bearer_auth(token_clone)
+                            .send()
+                            .await
+                            .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
+                        // let text = res.text().await.with_context(|| "Failed to read response body")?;
+                        // println!("Response body: {}", text);
+                        let bytes = res.bytes().await.with_context(|| {
+                            format!("Could not read body bytes for blob URL: {}", url)
+                        })?;
+                        let mut archive = tar::Archive::new(std::io::Cursor::new(bytes));
+                        archive
+                            .unpack(root_path_clone)
+                            .with_context(|| "Could not unpack layer")?;
+                        Ok(())
+                    }
+                    Err(err) => return Err(err).with_context(|| "Blob URL parse error"),
+                }
+            })
+        })
+        .collect();
+
+    let mut blobs = Vec::with_capacity(set.len());
+    while let Some(join_res) = set.join_next().await {
+        let body_bytes = join_res
+            .with_context(|| "Error joining blob download futures")?
+            .with_context(|| "Blob download error")?;
+        blobs.push(body_bytes);
+    }
+
     todo!("Download and unpack layers");
 
     todo!();
-    let child_root_dir_path = PathBuf::from("mydocker_root");
     run_sandbox(&child_root_dir_path, &command, &command_args).cleanup(child_root_dir_path)
 }
 
 fn run_sandbox(root_path: impl AsRef<Path>, command: &str, command_args: &[String]) -> Result<()> {
     let root_path = root_path.as_ref();
-    create_root(&root_path).with_context(|| "Initial root directory setup")?;
 
     copy_binary(&root_path, &command)?;
 
@@ -287,20 +344,22 @@ fn copy_binary(root_path: impl AsRef<Path>, command: &str) -> Result<()> {
         .map(|_| ())
 }
 
-fn get_token(client: &reqwest::blocking::Client, image_name: &str, image_tag: &str) -> Result<JWT> {
+async fn get_token(client: &reqwest::Client, image_name: &str, image_tag: &str) -> Result<JWT> {
     let auth_url = format!("https://auth.docker.io/token?service=registry.docker.io&scope=repository:{image_name}:pull");
     let token_res = client
         .get(auth_url)
         .send()
+        .await
         .with_context(|| "Getting JWT token")?;
     println!("{:#?}", &token_res);
     token_res
         .json()
+        .await
         .with_context(|| "Parsing JWT response body")
 }
 
-fn download_manifest(
-    client: &reqwest::blocking::Client,
+async fn download_manifest(
+    client: &reqwest::Client,
     token: &str,
     image_name: &str,
     image_tag_or_digest: &str,
@@ -315,9 +374,11 @@ fn download_manifest(
         .bearer_auth(token)
         .header(ACCEPT, accept_header)
         .send()
+        .await
         .with_context(|| "Getting image manifest")?;
     println!("{:#?}", &manifest_res);
     manifest_res
         .json::<ImageManifest>()
+        .await
         .with_context(|| "Parsing image manifest response body")
 }
