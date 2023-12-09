@@ -171,7 +171,9 @@ async fn main() -> Result<()> {
                             .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
                         // let text = res.text().await.with_context(|| "Failed to read response body")?;
                         // println!("Response body: {}", text);
-                        let res = res.error_for_status().with_context(|| format!("Blob download error. Blob URL: {}", url))?;
+                        let res = res
+                            .error_for_status()
+                            .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
                         let bytes = res.bytes().await.with_context(|| {
                             format!("Could not read body bytes for blob URL: {}", url)
                         })?;
@@ -189,9 +191,8 @@ async fn main() -> Result<()> {
 
     let mut blobs = Vec::with_capacity(set.len());
     while let Some(join_res) = set.join_next().await {
-        let body_bytes = join_res
-            .with_context(|| "Error joining blob download futures")?
-            .with_context(|| "Blob download error")?;
+        let res = join_res.with_context(|| "Error joining blob download futures")?;
+        let body_bytes = res.with_context(|| "Blob download error")?;
         blobs.push(body_bytes);
     }
 
