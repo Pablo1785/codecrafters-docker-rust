@@ -177,7 +177,8 @@ async fn main() -> Result<()> {
                         let bytes = res.bytes().await.with_context(|| {
                             format!("Could not read body bytes for blob URL: {}", url)
                         })?;
-                        let mut archive = tar::Archive::new(std::io::Cursor::new(bytes));
+                        let decoded = flate2::read::GzDecoder::new(std::io::Cursor::new(bytes));
+                        let mut archive = tar::Archive::new(decoded);
                         archive
                             .unpack(root_path_clone)
                             .with_context(|| format!("Could not unpack layer. Blob URL: {}", url))?;
