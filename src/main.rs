@@ -137,8 +137,6 @@ async fn main() -> Result<()> {
         .map(|Layer { digest, .. }| digest)
         .collect();
 
-    println!("Blob digests: {:#?}", blob_digests);
-
     let base_image_blob_url = reqwest::Url::from_str(&format!(
         "https://registry-1.docker.io/v2/{image_name}/blobs/"
     ))
@@ -157,7 +155,6 @@ async fn main() -> Result<()> {
             let token_clone = jwt.token.clone();
             set.spawn(async move {
                 let maybe_url = base_image_blob_url_clone.join(&blob.replace(":", "%3A"));
-                println!("URL: {:#?}", maybe_url);
                 match maybe_url {
                     Ok(url) => {
                         let res = async_client_clone
@@ -166,8 +163,7 @@ async fn main() -> Result<()> {
                             .send()
                             .await
                             .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
-                        // let text = res.text().await.with_context(|| "Failed to read response body")?;
-                        // println!("Response body: {}", text);
+
                         let res = res
                             .error_for_status()
                             .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
@@ -193,7 +189,7 @@ async fn main() -> Result<()> {
         let body_bytes = res.with_context(|| "Blob download error")?;
         blobs.push(body_bytes);
     }
-    
+
     run_sandbox(&child_root_dir_path, &command, &command_args).cleanup(child_root_dir_path)
 }
 
@@ -348,7 +344,6 @@ async fn get_token(client: &reqwest::Client, image_name: &str, image_tag: &str) 
         .send()
         .await
         .with_context(|| "Getting JWT token")?;
-    println!("{:#?}", &token_res);
     token_res
         .json()
         .await
@@ -373,7 +368,6 @@ async fn download_manifest(
         .send()
         .await
         .with_context(|| "Getting image manifest")?;
-    println!("{:#?}", &manifest_res);
     manifest_res
         .json::<ImageManifest>()
         .await
