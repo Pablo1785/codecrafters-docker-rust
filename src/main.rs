@@ -171,6 +171,7 @@ async fn main() -> Result<()> {
                             .with_context(|| format!("Blob download error. Blob URL: {}", url))?;
                         // let text = res.text().await.with_context(|| "Failed to read response body")?;
                         // println!("Response body: {}", text);
+                        let res = res.error_for_status().with_context(|| format!("Blob download error. Blob URL: {}", url))?;
                         let bytes = res.bytes().await.with_context(|| {
                             format!("Could not read body bytes for blob URL: {}", url)
                         })?;
