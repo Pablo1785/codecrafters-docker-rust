@@ -1,15 +1,12 @@
 use std::{
     ffi::CString,
-    io::Write,
     path::{Path, PathBuf},
     str::FromStr,
 };
 
 use anyhow::{anyhow, Context, Result};
-use bytes::Bytes;
 use reqwest::header::ACCEPT;
 use serde::{Deserialize, Serialize};
-use std::io::Read;
 use tokio::task::JoinSet;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -196,10 +193,7 @@ async fn main() -> Result<()> {
         let body_bytes = res.with_context(|| "Blob download error")?;
         blobs.push(body_bytes);
     }
-
-    todo!("Download and unpack layers");
-
-    todo!();
+    
     run_sandbox(&child_root_dir_path, &command, &command_args).cleanup(child_root_dir_path)
 }
 
