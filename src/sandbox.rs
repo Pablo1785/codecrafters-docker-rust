@@ -32,8 +32,19 @@ impl Sandbox {
             CString::new(self.root_path.to_str().expect(
                 "Programmer error - child process root directory path must be valid UTF-8",
             ))?;
-        let chroot_success_code = unsafe { 
-            libc::syscall(libc::SYS_pivot_root, chroot_path.as_ptr());
+        let old_path = CString::new(
+            self.root_path
+                .parent()
+                .expect("Root path must not be the current system root")
+                .to_str()
+                .expect("Root directory path must be valid UTF-8"),
+        )?;
+        let chroot_success_code = unsafe {
+            libc::syscall(
+                libc::SYS_pivot_root,
+                chroot_path.as_ptr(),
+                old_path.as_ptr(),
+            );
             libc::chdir(chroot_path.as_ptr())
         };
         if chroot_success_code != 0 {
