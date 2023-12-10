@@ -32,24 +32,12 @@ impl Sandbox {
             CString::new(self.root_path.to_str().expect(
                 "Programmer error - child process root directory path must be valid UTF-8",
             ))?;
-        let old_path = CString::new(
-            self.root_path
-                .parent()
-                .expect("Root path must not be the current system root")
-                .to_str()
-                .expect("Root directory path must be valid UTF-8"),
-        )?;
-        let chroot_success_code = unsafe {
-            libc::syscall(
-                libc::SYS_pivot_root,
-                chroot_path.as_ptr(),
-                old_path.as_ptr(),
-            );
-            libc::chdir(chroot_path.as_ptr())
+        let chroot_success_code = unsafe { 
+            libc::chroot(chroot_path.as_ptr())
         };
         if chroot_success_code != 0 {
             let os_err = std::io::Error::last_os_error();
-            return Err(anyhow!("pivot_root failed, last OS error: {}", os_err));
+            return Err(anyhow!("chroot failed, last OS error: {}", os_err));
         }
         Ok(())
     }
