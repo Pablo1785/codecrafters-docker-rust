@@ -9,7 +9,7 @@ const SUPPORTED_IMAGE_ARCHS: [&str; 5] = ["amd", "amd64", "arm", "arm64", "x86"]
 const SUPPORTED_IMAGE_OS: [&str; 1] = ["linux"];
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Manifest {
+pub struct Manifest {
     schemaVersion: u8,
     mediaType: String,
     config: Config,
@@ -32,7 +32,7 @@ struct Layer {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct ManifestList {
+pub struct ManifestList {
     schemaVersion: u8,
     mediaType: String,
     manifests: Vec<ManifestListEntry>,
@@ -184,7 +184,7 @@ impl RegistryClient {
     pub async fn pull_image_layers(
         &self,
         root_path: impl AsRef<Path>,
-        blob_digests: Vec<String>,
+        layer_digests: Vec<String>,
     ) -> Result<()> {
         let base_image_blob_url = reqwest::Url::from_str(&format!(
             "https://registry-1.docker.io/v2/{}/blobs/",
@@ -193,7 +193,7 @@ impl RegistryClient {
         .with_context(|| "Parsing registry API URL for downloading blobs")?;
         let root_path = root_path.as_ref().to_owned();
         let mut set = JoinSet::new();
-        for blob in blob_digests {
+        for blob in layer_digests {
             let image_blob_url = base_image_blob_url
                 .join(&blob.replace(":", "%3A"))
                 .with_context(|| "Blob URL parse error")?;

@@ -1,12 +1,10 @@
-use std::path::Path;
-
 use anyhow::{anyhow, Context, Result};
 
 mod registry_client;
 mod sandbox;
 
 use registry_client::RegistryClient;
-use sandbox::Sandbox;
+use sandbox::{Sandbox, Cleanup};
 
 // Usage: your_docker.sh run <image> <command> <arg1> <arg2> ...
 #[tokio::main]
@@ -23,34 +21,19 @@ async fn main() -> Result<()> {
 
     let manifest = registry_client.download_default_manifest().await?;
 
-    let blob_digests: Vec<String> = registry_client.download_layer_digests(manifest).await?;
+    let layer_digests: Vec<String> = registry_client.download_layer_digests(manifest).await?;
 
     let sandbox = Sandbox::new("mydocker_root").with_context(|| "Initial root directory setup")?;
 
     registry_client
-        .pull_image_layers(&sandbox.root_path, blob_digests)
-        .await?;
+        .pull_image_layers(&sandbox.root_path, layer_digests)
+        .await
+        .err_cleanup(&sandbox.root_path)?;
 
     sandbox
         .run(&command, &command_args)
-        .cleanup(sandbox.root_path)
 }
 
-trait Cleanup<T> {
-    fn cleanup(self, root_path: impl AsRef<Path>) -> Result<T>;
-}
-
-impl<T> Cleanup<T> for Result<T> {
-    fn cleanup(self, root_path: impl AsRef<Path>) -> Result<T> {
-        let root_path = root_path.as_ref();
-        match std::fs::remove_dir_all(root_path) {
-            Ok(_) => self,
-            Err(err) => self
-                .with_context(|| err)
-                .with_context(|| "Removing mydocker root"),
-        }
-    }
-}
 
 fn parse_args() -> Result<(String, String, String, Vec<String>)> {
     let mut args = std::env::args().skip(2);
